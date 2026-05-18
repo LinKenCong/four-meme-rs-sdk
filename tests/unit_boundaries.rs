@@ -150,7 +150,7 @@ fn trade_plans_expose_canonical_calldata() {
         encode_buy_token_amap_calldata(token, funds, min_amount)
     );
 
-    let sell = SellExecutionPlan {
+    let sell_with_min_funds = SellExecutionPlan {
         token,
         value: U256::ZERO,
         amount,
@@ -158,10 +158,53 @@ fn trade_plans_expose_canonical_calldata() {
         calldata: encode_sell_token_calldata(token, amount, Some(min_funds)),
     };
     assert_eq!(
-        sell.calldata,
+        sell_with_min_funds.calldata,
         encode_sell_token_calldata(token, amount, Some(min_funds))
     );
-    assert_eq!(sell.calldata, sell.expected_calldata());
+    assert_eq!(
+        sell_with_min_funds.calldata,
+        sell_with_min_funds.expected_calldata()
+    );
+
+    let sell_without_min_funds = SellExecutionPlan {
+        token,
+        value: U256::ZERO,
+        amount,
+        min_funds: None,
+        calldata: encode_sell_token_calldata(token, amount, None),
+    };
+    assert_eq!(
+        sell_without_min_funds.calldata,
+        encode_sell_token_calldata(token, amount, None)
+    );
+    assert_eq!(
+        sell_without_min_funds.calldata,
+        sell_without_min_funds.expected_calldata()
+    );
+}
+
+#[test]
+fn sell_token_calldata_preserves_overload_selection() {
+    let token = address!("0000000000000000000000000000000000000001");
+    let amount = U256::from(123_u64);
+    let min_funds = U256::from(11_u64);
+
+    let sell_without_min_funds = TokenManager2::sellToken_0Call { token, amount };
+    assert_eq!(
+        encode_sell_token_calldata(token, amount, None),
+        Bytes::from(sell_without_min_funds.abi_encode())
+    );
+
+    let sell_with_min_funds = TokenManager2::sellToken_1Call {
+        origin: U256::ZERO,
+        token,
+        amount,
+        minFunds: min_funds,
+    };
+    assert_eq!(
+        encode_sell_token_calldata(token, amount, Some(min_funds)),
+        Bytes::from(sell_with_min_funds.abi_encode())
+    );
 }
 
 #[test]
