@@ -21,7 +21,8 @@ use crate::types::{
 use crate::utils::{normalize_hex_or_base64, optional_non_zero};
 use crate::wallet::signer_from_private_key;
 
-const SELL_AMOUNT_GWEI_GRANULARITY: u64 = 1_000_000_000;
+/// Raw token-unit granularity required by TokenManager2 `sellToken` amounts.
+pub const SELL_AMOUNT_GWEI_GRANULARITY: u64 = 1_000_000_000;
 
 impl TradeApproval {
     /// Returns the canonical ERC-20 `approve(address,uint256)` calldata for this approval.
@@ -124,7 +125,7 @@ pub fn validate_sell_amount(amount: U256) -> Result<()> {
     Err(SdkError::validation(
         "amount",
         format!(
-            "must be aligned to {granularity} wei token units; try aligned-down amount {aligned}",
+            "must be aligned to {granularity} raw token units; try aligned-down amount {aligned}",
             granularity = sell_amount_gwei_granularity(),
         ),
     ))

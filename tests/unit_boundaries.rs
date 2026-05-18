@@ -4,9 +4,9 @@ use alloy::primitives::{Bytes, U256, address};
 use alloy::sol_types::SolCall;
 use four_meme_sdk::contracts::TokenManager2;
 use four_meme_sdk::trade::{
-    align_sell_amount_down, encode_approval_calldata, encode_buy_token_amap_calldata,
-    encode_buy_token_calldata, encode_sell_token_calldata, is_sell_amount_aligned,
-    validate_sell_amount,
+    SELL_AMOUNT_GWEI_GRANULARITY, align_sell_amount_down, encode_approval_calldata,
+    encode_buy_token_amap_calldata, encode_buy_token_calldata, encode_sell_token_calldata,
+    is_sell_amount_aligned, validate_sell_amount,
 };
 use four_meme_sdk::types::{
     ApiCode, ApiEnvelope, BuyExecutionPlan, CreateTokenApiOutput, SellExecutionPlan, TokenLabel,
@@ -209,7 +209,7 @@ fn sell_token_calldata_preserves_overload_selection() {
 
 #[test]
 fn sell_amount_helpers_enforce_gwei_granularity() {
-    let granularity = U256::from(1_000_000_000_u64);
+    let granularity = U256::from(SELL_AMOUNT_GWEI_GRANULARITY);
     let aligned = granularity * U256::from(42_u64);
     let unaligned = aligned + U256::from(1_u64);
 
