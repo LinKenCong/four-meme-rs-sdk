@@ -4,8 +4,9 @@ use alloy::primitives::{Bytes, U256, address};
 use alloy::sol_types::SolCall;
 use four_meme_sdk::contracts::TokenManager2;
 use four_meme_sdk::trade::{
-    encode_approval_calldata, encode_buy_token_amap_calldata, encode_buy_token_calldata,
-    encode_sell_token_calldata,
+    align_sell_amount_down, encode_approval_calldata, encode_buy_token_amap_calldata,
+    encode_buy_token_calldata, encode_sell_token_calldata, is_sell_amount_aligned,
+    validate_sell_amount,
 };
 use four_meme_sdk::types::{
     ApiCode, ApiEnvelope, BuyExecutionPlan, CreateTokenApiOutput, SellExecutionPlan, TokenLabel,
@@ -161,6 +162,52 @@ fn trade_plans_expose_canonical_calldata() {
         encode_sell_token_calldata(token, amount, Some(min_funds))
     );
     assert_eq!(sell.calldata, sell.expected_calldata());
+}
+
+#[test]
+fn sell_amount_helpers_enforce_gwei_granularity() {
+    let granularity = U256::from(1_000_000_000_u64);
+    let aligned = granularity * U256::from(42_u64);
+    let unaligned = aligned + U256::from(1_u64);
+
+    assert_eq!(align_sell_amount_down(aligned), aligned);
+    assert_eq!(align_sell_amount_down(unaligned), aligned);
+    assert!(is_sell_amount_aligned(aligned));
+    assert!(!is_sell_amount_aligned(unaligned));
+    assert!(is_sell_amount_aligned(U256::ZERO));
+}
+
+#[test]
+fn sell_amount_helpers_align_issue_sample_down() {
+    let amount = U256::from(861_103_178_702_801_500_u128) * U256::from(1_000_000_u64);
+    let expected = U256::from(861_103_178_702_801_u128) * U256::from(1_000_000_000_u64);
+
+    assert_eq!(amount.to_string(), "861103178702801500000000");
+    assert_eq!(expected.to_string(), "861103178702801000000000");
+    assert_eq!(align_sell_amount_down(amount), expected);
+}
+
+#[test]
+fn validate_sell_amount_accepts_only_non_zero_aligned_values() {
+    assert!(validate_sell_amount(U256::from(1_000_000_000_u64)).is_ok());
+
+    assert!(matches!(
+        validate_sell_amount(U256::ZERO),
+        Err(SdkError::Validation {
+            field: "amount",
+            ..
+        })
+    ));
+
+    let error = validate_sell_amount(U256::from(1_000_000_001_u64))
+        .expect_err("unaligned amount should fail before RPC");
+    let SdkError::Validation { field, message } = error else {
+        panic!("expected validation error");
+    };
+
+    assert_eq!(field, "amount");
+    assert!(message.contains("1000000000"));
+    assert!(message.contains("aligned-down"));
 }
 
 #[test]
