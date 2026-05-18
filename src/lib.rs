@@ -80,6 +80,10 @@ pub mod wallet;
 pub use client::{FourMemeSdk, FourMemeSdkBuilder, RetryPolicy};
 pub use config::{Addresses, ConfigProfile, SdkConfig};
 pub use error::{Result, SdkError};
+pub use trade::{
+    SELL_AMOUNT_GWEI_GRANULARITY, align_sell_amount_down, is_sell_amount_aligned,
+    validate_sell_amount,
+};
 pub use types::{
     AgentMetadata, AgentRegistration, ApiCode, Asset, BuyExecutionPlan, BuyExecutionResult,
     BuyMode, BuyPlan, BuyQuote, CompatibilityFields, ConfirmedReceipt, CreateTokenApiOutput,

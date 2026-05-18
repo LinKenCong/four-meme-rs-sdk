@@ -241,6 +241,7 @@ async fn main() -> four_meme_sdk::Result<()> {
 Related helpers:
 
 - `quote_buy` and `quote_sell` call TokenManagerHelper3 without broadcasting.
+- Sell amounts must be non-zero and aligned to `SELL_AMOUNT_GWEI_GRANULARITY` (`1000000000`) raw token units; use `align_sell_amount_down`, `is_sell_amount_aligned`, and `validate_sell_amount` before sell flows to avoid opaque on-chain `GW` reverts.
 - `plan_buy` and `plan_sell` validate token version and build approval/execution plans with ABI-encoded calldata.
 - `approve_buy`, `approve_sell`, `execute_buy_plan`, and `execute_sell_plan` let applications split approvals from execution.
 - `execute_buy` and `execute_sell` remain compatibility entry points that run approval plus execution and return `ConfirmedReceipt`.
@@ -303,9 +304,9 @@ Use `eip8004_balance(owner)` for reads and `register_agent(signer_key, name, ima
 | `token-get` | `FourMemeSdk::token_detail(address)` | Covered | Returns `TokenDetail`; use `token_detail_raw` for the full JSON envelope. |
 | `token-rankings` | `FourMemeSdk::token_rankings(&RankingRequest)` | Covered | Returns `TokenRankingResponse`; supports `items`, `records`, `rows`, and list payloads. |
 | `quote-buy` | `FourMemeSdk::quote_buy(token, amount, funds)` | Covered | Pass exactly one non-zero input; set the unused value to `U256::ZERO`. |
-| `quote-sell` | `FourMemeSdk::quote_sell(token, amount)` | Covered | Uses TokenManagerHelper3 and validates non-zero amount. |
+| `quote-sell` | `FourMemeSdk::quote_sell(token, amount)` | Covered | Uses TokenManagerHelper3 and validates non-zero, GWEI-aligned amount. |
 | `execute-buy` | `plan_buy` / `execute_buy` / `execute_buy_with_plan` | Covered | Includes version check, quote lookup, optional ERC-20 approval, and receipt status validation. |
-| `execute-sell` | `plan_sell` / `execute_sell` / `execute_sell_with_plan` | Covered | Includes token approval, sell call selection, and receipt status validation. |
+| `execute-sell` | `plan_sell` / `execute_sell` / `execute_sell_with_plan` | Covered | Includes token approval, GWEI-aligned amount validation, sell call selection, and receipt status validation. |
 | `send-token` | `FourMemeSdk::send_asset(secret, to, amount, Asset)` | Covered | Supports native BNB and ERC-20 transfers. |
 | `create-token-api` | `FourMemeSdk::prepare_create_token(secret, CreateTokenRequest)` | Covered | Login, optional image upload, create payload request, signature normalization, and fee estimation. |
 | `create-token-chain` | `FourMemeSdk::submit_create_token(secret, create_arg, signature, value)` | Covered | Submits reviewed `createToken` calldata and caller-supplied value. |
@@ -324,7 +325,7 @@ Docs in this repository avoid broadcasting to mainnet. For application-level end
 1. Start a BSC fork that preserves chain id `56`.
 2. Configure the SDK with `SdkConfig::local_fork().with_rpc_url("http://127.0.0.1:8545")`.
 3. Run read paths first: `public_config`, `get_token_info`, `quote_buy`, and `recent_events`.
-4. Build plans without broadcasting: `plan_buy`, `plan_sell`, and `prepare_create_token`.
+4. Build plans without broadcasting: `plan_buy`, `plan_sell`, and `prepare_create_token`; call `validate_sell_amount` or `align_sell_amount_down` before sell tests that derive amounts from balances.
 5. Broadcast only fork transactions after asserting balances, allowances, slippage bounds, expected value, and expected revert handling.
 6. Never commit real signer keys, API access tokens, fork snapshots containing secrets, or machine-specific absolute paths.
 

@@ -21,6 +21,9 @@ use crate::types::{
 use crate::utils::{normalize_hex_or_base64, optional_non_zero};
 use crate::wallet::signer_from_private_key;
 
+/// Raw token-unit granularity required by TokenManager2 `sellToken` amounts.
+pub const SELL_AMOUNT_GWEI_GRANULARITY: u64 = 1_000_000_000;
+
 impl TradeApproval {
     /// Returns the canonical ERC-20 `approve(address,uint256)` calldata for this approval.
     pub fn expected_calldata(&self) -> Bytes {
@@ -99,6 +102,35 @@ pub fn encode_sell_token_calldata(token: Address, amount: U256, min_funds: Optio
     }
 }
 
+/// Returns the largest sell amount that satisfies TokenManager2 GWEI granularity.
+pub fn align_sell_amount_down(amount: U256) -> U256 {
+    let granularity = sell_amount_gwei_granularity();
+    amount - (amount % granularity)
+}
+
+/// Returns whether a sell amount satisfies TokenManager2 GWEI granularity.
+pub fn is_sell_amount_aligned(amount: U256) -> bool {
+    amount == align_sell_amount_down(amount)
+}
+
+/// Validates that a sell amount is non-zero and aligned before quote or execution flows.
+pub fn validate_sell_amount(amount: U256) -> Result<()> {
+    validate_non_zero_amount("amount", amount)?;
+
+    let aligned = align_sell_amount_down(amount);
+    if amount == aligned {
+        return Ok(());
+    }
+
+    Err(SdkError::validation(
+        "amount",
+        format!(
+            "must be aligned to {granularity} raw token units; try aligned-down amount {aligned}",
+            granularity = sell_amount_gwei_granularity(),
+        ),
+    ))
+}
+
 impl FourMemeSdk {
     /// Reads TokenManagerHelper3 token state used by quote and trading flows.
     pub async fn get_token_info(&self, token: Address) -> Result<TokenInfo> {
@@ -174,7 +206,7 @@ impl FourMemeSdk {
 
     /// Quotes the funds and fee returned by selling a token amount.
     pub async fn quote_sell(&self, token: Address, amount: U256) -> Result<SellQuote> {
-        validate_non_zero_amount("amount", amount)?;
+        validate_sell_amount(amount)?;
         let helper = TokenManagerHelper3::new(
             self.config.addresses.token_manager_helper3,
             self.provider.clone(),
@@ -199,7 +231,7 @@ impl FourMemeSdk {
         amount: U256,
         min_funds: Option<U256>,
     ) -> Result<SellPlan> {
-        validate_non_zero_amount("amount", amount)?;
+        validate_sell_amount(amount)?;
         validate_optional_non_zero_amount("min_funds", min_funds)?;
         let token_info = self.get_supported_trade_token_info(token).await?;
         let quote = self.quote_sell(token, amount).await?;
@@ -451,6 +483,7 @@ impl FourMemeSdk {
         plan: &SellPlan,
     ) -> Result<TradeExecutionReceipt> {
         let execution = &plan.execution;
+        validate_sell_amount(execution.amount)?;
         let calldata = resolved_bytes_calldata(
             "sell.execution.calldata",
             &execution.calldata,
@@ -581,6 +614,10 @@ fn validate_optional_non_zero_amount(field: &'static str, amount: Option<U256>) 
         return Err(SdkError::validation(field, "must be greater than zero"));
     }
     Ok(())
+}
+
+fn sell_amount_gwei_granularity() -> U256 {
+    U256::from(SELL_AMOUNT_GWEI_GRANULARITY)
 }
 
 fn ensure_quote_matches_manager(quoted: Address, expected: Address) -> Result<()> {
