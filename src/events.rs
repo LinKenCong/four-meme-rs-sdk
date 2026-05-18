@@ -1,18 +1,60 @@
 //! TokenManager2 event query helpers for monitoring and deterministic backfills.
 
+use alloy::primitives::{B256, Log as PrimitiveLog};
 use alloy::providers::Provider;
-use alloy::rpc::types::eth::{Filter, Log};
+use alloy::rpc::types::{
+    TransactionReceipt,
+    eth::{Filter, Log},
+};
 use alloy::sol_types::SolEvent;
 
 use crate::client::FourMemeSdk;
 use crate::contracts::TokenManager2;
 use crate::error::{Result, SdkError};
 use crate::types::{
-    EventBlockRange, LiquidityAddedEvent, RawTokenManagerEvent, TokenCreateEvent, TokenEvent,
-    TokenEventMetadata, TokenManagerEvent, TokenPurchaseEvent, TokenSaleEvent,
+    CreatedToken, EventBlockRange, LiquidityAddedEvent, RawTokenManagerEvent, TokenCreateEvent,
+    TokenEvent, TokenEventMetadata, TokenManagerEvent, TokenPurchaseEvent, TokenSaleEvent,
 };
 
 const DEFAULT_EVENT_BLOCK_CHUNK_SIZE: u64 = 2_000;
+
+/// Parses the `TokenCreate` event from a TokenManager2 `createToken` transaction receipt.
+pub fn parse_created_token_from_receipt(receipt: &TransactionReceipt) -> Result<CreatedToken> {
+    receipt
+        .inner
+        .logs()
+        .iter()
+        .find_map(|log| {
+            parse_created_token_from_primitive_log(
+                &log.inner,
+                log.transaction_hash,
+                log.block_number,
+            )
+        })
+        .ok_or_else(|| SdkError::validation("receipt", "missing TokenCreate event"))
+}
+
+/// Parses a `TokenCreate` event from one log, preserving metadata when it is available.
+pub fn parse_created_token_from_log(log: &Log) -> Option<CreatedToken> {
+    parse_created_token_from_primitive_log(&log.inner, log.transaction_hash, log.block_number)
+}
+
+fn parse_created_token_from_primitive_log(
+    log: &PrimitiveLog,
+    transaction_hash: Option<B256>,
+    block_number: Option<u64>,
+) -> Option<CreatedToken> {
+    if log.topics().first().copied() != Some(TokenManager2::TokenCreate::SIGNATURE_HASH) {
+        return None;
+    }
+
+    let decoded = TokenManager2::TokenCreate::decode_log(log).ok()?;
+    Some(created_token_from_event(
+        TokenCreateEvent::from(decoded.data),
+        transaction_hash,
+        block_number,
+    ))
+}
 
 impl FourMemeSdk {
     /// Fetches TokenManager2 events from the most recent `block_count` blocks.
@@ -69,6 +111,25 @@ impl FourMemeSdk {
             .from_block(from_block)
             .to_block(to_block)
             .event_signature(TokenManagerEvent::signature_hashes())
+    }
+}
+
+fn created_token_from_event(
+    event: TokenCreateEvent,
+    transaction_hash: Option<B256>,
+    block_number: Option<u64>,
+) -> CreatedToken {
+    CreatedToken {
+        creator: event.creator,
+        token: event.token,
+        request_id: event.request_id,
+        name: event.name,
+        symbol: event.symbol,
+        total_supply: event.total_supply,
+        launch_time: event.launch_time,
+        launch_fee: event.launch_fee,
+        transaction_hash,
+        block_number,
     }
 }
 
