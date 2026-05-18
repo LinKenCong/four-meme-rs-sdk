@@ -80,6 +80,7 @@ pub mod wallet;
 pub use client::{FourMemeSdk, FourMemeSdkBuilder, RetryPolicy};
 pub use config::{Addresses, ConfigProfile, SdkConfig};
 pub use error::{Result, SdkError};
+pub use events::{parse_created_token_from_log, parse_created_token_from_receipt};
 pub use trade::{
     SELL_AMOUNT_GWEI_GRANULARITY, align_sell_amount_down, is_sell_amount_aligned,
     validate_sell_amount,
@@ -87,10 +88,10 @@ pub use trade::{
 pub use types::{
     AgentMetadata, AgentRegistration, ApiCode, Asset, BuyExecutionPlan, BuyExecutionResult,
     BuyMode, BuyPlan, BuyQuote, CompatibilityFields, ConfirmedReceipt, CreateTokenApiOutput,
-    CreateTokenImage, CreateTokenRequest, CreateTokenResult, PublicConfig, RaisedToken,
-    RankingRequest, SellExecutionPlan, SellExecutionResult, SellPlan, SellQuote, TaxTokenInfo,
-    TokenDetail, TokenEvent, TokenInfo, TokenLabel, TokenRankingEntry, TokenRankingResponse,
-    TokenSearchRequest, TokenSearchResponse, TokenSummary, TokenTaxInfo, TradeApproval,
-    TradeApprovalReceipt, TradeExecutionReceipt,
+    CreateTokenImage, CreateTokenRequest, CreateTokenResult, CreatedToken, PublicConfig,
+    RaisedToken, RankingRequest, SellExecutionPlan, SellExecutionResult, SellPlan, SellQuote,
+    TaxTokenInfo, TokenDetail, TokenEvent, TokenInfo, TokenLabel, TokenRankingEntry,
+    TokenRankingResponse, TokenSearchRequest, TokenSearchResponse, TokenSummary, TokenTaxInfo,
+    TradeApproval, TradeApprovalReceipt, TradeExecutionReceipt,
 };
 pub use wallet::{assert_signer_address, signer_from_private_key};

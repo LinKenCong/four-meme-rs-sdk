@@ -1317,6 +1317,21 @@ pub struct TokenCreateEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CreatedToken {
+    pub creator: Address,
+    pub token: Address,
+    pub request_id: U256,
+    pub name: String,
+    pub symbol: String,
+    pub total_supply: U256,
+    pub launch_time: U256,
+    pub launch_fee: U256,
+    pub transaction_hash: Option<B256>,
+    pub block_number: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TokenPurchaseEvent {
     pub token: Address,
     pub account: Address,

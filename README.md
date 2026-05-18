@@ -209,6 +209,8 @@ async fn main() -> four_meme_sdk::Result<()> {
 
 `prepare_create_token` validates required fields, signs the Four.meme login message, uploads file images when `CreateTokenImage::File` is used, prepares the API payload, normalizes `create_arg` and `signature`, estimates the required creation fee, and exposes `createToken(bytes,bytes)` calldata. `submit_prepared_create_token` broadcasts the prepared arguments to TokenManager2 and returns a `ConfirmedReceipt` only after receipt status succeeds.
 
+Use `parse_created_token_from_receipt` on the raw `TransactionReceipt` returned by your provider, or `parse_created_token_from_log` when indexing individual logs, to extract the `TokenCreate` event fields (`creator`, `token`, `request_id`, `name`, `symbol`, `total_supply`, `launch_time`, `launch_fee`) plus receipt metadata such as `transaction_hash` and `block_number` when available.
+
 ## Trading And Transfers
 
 Use quote and planning methods before every write. Plans expose the token manager, quote response, required approval, `msg.value`, and exact contract call shape.
@@ -309,7 +311,7 @@ Use `eip8004_balance(owner)` for reads and `register_agent(signer_key, name, ima
 | `execute-sell` | `plan_sell` / `execute_sell` / `execute_sell_with_plan` | Covered | Includes token approval, GWEI-aligned amount validation, sell call selection, and receipt status validation. |
 | `send-token` | `FourMemeSdk::send_asset(secret, to, amount, Asset)` | Covered | Supports native BNB and ERC-20 transfers. |
 | `create-token-api` | `FourMemeSdk::prepare_create_token(secret, CreateTokenRequest)` | Covered | Login, optional image upload, create payload request, signature normalization, and fee estimation. |
-| `create-token-chain` | `FourMemeSdk::submit_create_token(secret, create_arg, signature, value)` | Covered | Submits reviewed `createToken` calldata and caller-supplied value. |
+| `create-token-chain` | `FourMemeSdk::submit_create_token(secret, create_arg, signature, value)` | Covered | Submits reviewed `createToken` calldata; use `parse_created_token_from_receipt` to persist the emitted token address. |
 | `create-token-instant` | `prepare_create_token` + `submit_prepared_create_token` | Covered | Keeps API preparation and on-chain submission explicit for fee review. |
 | `get-token-info` | `FourMemeSdk::get_token_info(token)` | Covered | Typed TokenManagerHelper3 state. |
 | `get-tax-token-info` | `FourMemeSdk::get_tax_token_info(token)` | Covered | Typed tax rates, thresholds, quote token, and founder address. |

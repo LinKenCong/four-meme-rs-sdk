@@ -1,6 +1,6 @@
 mod support;
 
-use alloy::primitives::{Bytes, U256, address};
+use alloy::primitives::{Address, Bytes, IntoLogData, U256, address};
 use alloy::sol_types::SolCall;
 use four_meme_sdk::contracts::TokenManager2;
 use four_meme_sdk::trade::{
@@ -13,7 +13,9 @@ use four_meme_sdk::types::{
     TokenTaxInfo, TradeApproval,
 };
 use four_meme_sdk::utils::{normalize_hex_or_base64, parse_address, parse_bnb_to_wei, parse_u256};
-use four_meme_sdk::{SdkConfig, SdkError, api::encode_create_token_calldata};
+use four_meme_sdk::{
+    SdkConfig, SdkError, api::encode_create_token_calldata, events::parse_created_token_from_log,
+};
 use support::fixtures::token_create_log_fixture;
 
 #[test]
@@ -251,6 +253,70 @@ fn validate_sell_amount_accepts_only_non_zero_aligned_values() {
     assert_eq!(field, "amount");
     assert!(message.contains("1000000000"));
     assert!(message.contains("aligned-down"));
+}
+
+#[test]
+fn token_create_log_parser_returns_created_token_metadata() {
+    let creator = address!("0000000000000000000000000000000000000001");
+    let token = address!("0000000000000000000000000000000000000002");
+    let tx_hash = alloy::primitives::B256::with_last_byte(3);
+    let block_number = 42;
+    let event = TokenManager2::TokenCreate {
+        creator,
+        token,
+        requestId: U256::from(7_u64),
+        name: "Example Token".to_string(),
+        symbol: "EXT".to_string(),
+        totalSupply: U256::from(1_000_000_u64),
+        launchTime: U256::from(123_u64),
+        launchFee: U256::from(456_u64),
+    };
+    let log = alloy::rpc::types::eth::Log {
+        inner: alloy::primitives::Log {
+            address: Address::ZERO,
+            data: event.into_log_data(),
+        },
+        transaction_hash: Some(tx_hash),
+        block_number: Some(block_number),
+        ..Default::default()
+    };
+
+    let created = parse_created_token_from_log(&log).expect("TokenCreate log should parse");
+
+    assert_eq!(created.creator, creator);
+    assert_eq!(created.token, token);
+    assert_eq!(created.request_id, U256::from(7_u64));
+    assert_eq!(created.name, "Example Token");
+    assert_eq!(created.symbol, "EXT");
+    assert_eq!(created.total_supply, U256::from(1_000_000_u64));
+    assert_eq!(created.launch_time, U256::from(123_u64));
+    assert_eq!(created.launch_fee, U256::from(456_u64));
+    assert_eq!(created.transaction_hash, Some(tx_hash));
+    assert_eq!(created.block_number, Some(block_number));
+}
+
+#[test]
+fn token_create_log_parser_ignores_other_events() {
+    let token = address!("0000000000000000000000000000000000000001");
+    let event = TokenManager2::TokenSale {
+        token,
+        account: address!("0000000000000000000000000000000000000002"),
+        price: U256::from(1_u64),
+        amount: U256::from(2_u64),
+        cost: U256::from(3_u64),
+        fee: U256::from(4_u64),
+        offers: U256::from(5_u64),
+        funds: U256::from(6_u64),
+    };
+    let log = alloy::rpc::types::eth::Log {
+        inner: alloy::primitives::Log {
+            address: Address::ZERO,
+            data: event.into_log_data(),
+        },
+        ..Default::default()
+    };
+
+    assert!(parse_created_token_from_log(&log).is_none());
 }
 
 #[test]
