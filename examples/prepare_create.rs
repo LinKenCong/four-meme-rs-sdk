@@ -1,6 +1,7 @@
 mod common;
 
 use four_meme_sdk::types::{CreateTokenImage, CreateTokenRequest, TokenLabel};
+use four_meme_sdk::wallet::signer_from_private_key;
 
 #[tokio::main]
 async fn main() -> four_meme_sdk::Result<()> {
@@ -15,6 +16,7 @@ async fn main() -> four_meme_sdk::Result<()> {
     };
 
     let sdk = common::build_read_only_sdk()?;
+    let signer = signer_from_private_key(private_key)?;
     let request = CreateTokenRequest {
         name: "Example Token".to_string(),
         short_name: "EXAMPLE".to_string(),
@@ -29,7 +31,9 @@ async fn main() -> four_meme_sdk::Result<()> {
         token_tax_info: None,
     };
 
-    let prepared = sdk.prepare_create_token(private_key, request).await?;
+    let prepared = sdk
+        .prepare_create_token_with_signer(&signer, request)
+        .await?;
     println!("creation fee wei: {}", prepared.creation_fee_wei);
     println!("create arg bytes: {}", prepared.create_arg.len());
     println!("signature bytes: {}", prepared.signature.len());

@@ -20,6 +20,15 @@ impl MockFourMemeApi {
             .expect("mock SDK config should be valid")
     }
 
+    pub fn sdk_with_mock_rpc(&self) -> FourMemeSdk {
+        FourMemeSdk::new(
+            SdkConfig::new()
+                .with_api_base(self.base_url())
+                .with_rpc_url(self.base_url()),
+        )
+        .expect("mock SDK config should be valid")
+    }
+
     pub fn get_json(&self, path: &str, body: Value) -> Mock<'_> {
         self.server.mock(|when, then| {
             when.method(Method::GET).path(path);
@@ -43,6 +52,63 @@ impl MockFourMemeApi {
     pub fn post_json(&self, path: &str, body: Value) -> Mock<'_> {
         self.server.mock(|when, then| {
             when.method(Method::POST).path(path);
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(body);
+        })
+    }
+
+    pub fn post_json_matching(&self, path: &str, partial: Value, body: Value) -> Mock<'_> {
+        let partial = partial.to_string();
+        self.server.mock(move |when, then| {
+            when.method(Method::POST)
+                .path(path)
+                .json_body_partial(partial);
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(body);
+        })
+    }
+
+    pub fn post_json_with_access(&self, path: &str, access_token: &str, body: Value) -> Mock<'_> {
+        let access_token = access_token.to_string();
+        self.server.mock(move |when, then| {
+            when.method(Method::POST)
+                .path(path)
+                .header("meme-web-access", access_token);
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(body);
+        })
+    }
+
+    pub fn post_json_with_access_matching(
+        &self,
+        path: &str,
+        access_token: &str,
+        partial: Value,
+        body: Value,
+    ) -> Mock<'_> {
+        let access_token = access_token.to_string();
+        let partial = partial.to_string();
+        self.server.mock(move |when, then| {
+            when.method(Method::POST)
+                .path(path)
+                .header("meme-web-access", access_token)
+                .json_body_partial(partial);
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(body);
+        })
+    }
+
+    pub fn post_rpc_call(&self, request_substring: &str, body: Value) -> Mock<'_> {
+        let request_substring = request_substring.to_string();
+        self.server.mock(move |when, then| {
+            when.method(Method::POST)
+                .path("/")
+                .body_contains(r#""method":"eth_call""#)
+                .body_contains(request_substring);
             then.status(200)
                 .header("content-type", "application/json")
                 .json_body(body);
