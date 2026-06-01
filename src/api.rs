@@ -72,8 +72,30 @@ impl FourMemeSdk {
         request.validate()?;
 
         let signer = signer_from_private_key(private_key)?;
-        let address = signer.address();
-        let access_token = self.login(address, &signer).await?;
+        self.prepare_create_token_after_validation(&signer, request)
+            .await
+    }
+
+    /// Prepares token creation API output with a caller-owned signer.
+    ///
+    /// This follows the same flow as [`Self::prepare_create_token`] without requiring callers to
+    /// pass raw private-key material into the SDK API.
+    pub async fn prepare_create_token_with_signer(
+        &self,
+        signer: &(impl Signer + Sync),
+        request: CreateTokenRequest,
+    ) -> Result<CreateTokenApiOutput> {
+        request.validate()?;
+        self.prepare_create_token_after_validation(signer, request)
+            .await
+    }
+
+    async fn prepare_create_token_after_validation(
+        &self,
+        signer: &(impl Signer + Sync),
+        request: CreateTokenRequest,
+    ) -> Result<CreateTokenApiOutput> {
+        let access_token = self.login(signer.address(), signer).await?;
         let img_url = match &request.image {
             CreateTokenImage::File {
                 file_name,

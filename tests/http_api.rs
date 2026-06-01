@@ -1,7 +1,10 @@
 mod support;
 
 use alloy::primitives::Address;
-use four_meme_sdk::{Result, SdkError};
+use four_meme_sdk::{
+    CreateTokenApiOutput, CreateTokenImage, CreateTokenRequest, Result, SdkError, TokenLabel,
+    api::encode_create_token_calldata, signer_from_private_key,
+};
 use serde_json::json;
 use support::fixtures::{
     TEST_TOKEN_ADDRESS, api_error_envelope, public_config_envelope, token_detail_response,
@@ -94,5 +97,197 @@ async fn token_rankings_posts_request_to_mock_server() -> Result<()> {
 
     mock.assert();
     assert_eq!(response.list[0].symbol.as_deref(), Some("BNB"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_create_token_with_signer_uses_external_signer_and_uploads_file() -> Result<()> {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key)?;
+    let access_token = "test-access-token";
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let upload_mock = api.post_json_with_access(
+        "/private/token/upload",
+        access_token,
+        json!({ "code": "0", "data": "https://cdn.example/token.png" }),
+    );
+    let config_mock = api.get_json("/public/config", public_config_envelope());
+    let create_mock = api.post_json_with_access_matching(
+        "/private/token/create",
+        access_token,
+        json!({
+            "name": "Example Token",
+            "shortName": "EXAMPLE",
+            "imgUrl": "https://cdn.example/token.png",
+            "preSale": "0"
+        }),
+        token_create_response(),
+    );
+    let launch_fee_mock = api.post_rpc_call("0x009523a2", rpc_u256_response(123));
+
+    let request = create_token_request(CreateTokenImage::file_with_content_type(
+        "token.png",
+        vec![1, 2, 3],
+        "image/png",
+    ));
+    let prepared = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token_with_signer(&signer, request)
+        .await?;
+
+    nonce_mock.assert();
+    login_mock.assert();
+    upload_mock.assert();
+    config_mock.assert();
+    create_mock.assert();
+    launch_fee_mock.assert();
+    assert_prepared_payload(prepared, "123")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_create_token_private_key_wrapper_keeps_existing_flow() -> Result<()> {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key)?;
+    let access_token = "test-access-token";
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let config_mock = api.get_json("/public/config", public_config_envelope());
+    let create_mock = api.post_json_with_access_matching(
+        "/private/token/create",
+        access_token,
+        json!({
+            "name": "Example Token",
+            "shortName": "EXAMPLE",
+            "imgUrl": "https://example.com/token.png",
+            "preSale": "0"
+        }),
+        token_create_response(),
+    );
+    let launch_fee_mock = api.post_rpc_call("0x009523a2", rpc_u256_response(456));
+
+    let request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    let prepared = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token(private_key.as_str(), request)
+        .await?;
+
+    nonce_mock.assert();
+    login_mock.assert();
+    config_mock.assert();
+    create_mock.assert();
+    launch_fee_mock.assert();
+    assert_prepared_payload(prepared, "456")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_create_token_validates_request_before_private_key() {
+    let api = MockFourMemeApi::start();
+    let mut request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    request.name = " ".to_string();
+
+    let error = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token("not-a-private-key", request)
+        .await
+        .expect_err("invalid request should fail before private-key parsing");
+
+    assert!(matches!(error, SdkError::MissingField("name")));
+}
+
+fn create_token_request(image: CreateTokenImage) -> CreateTokenRequest {
+    CreateTokenRequest {
+        name: "Example Token".to_string(),
+        short_name: "EXAMPLE".to_string(),
+        desc: "Prepared by mocked API tests.".to_string(),
+        label: TokenLabel::Meme,
+        image,
+        web_url: None,
+        twitter_url: None,
+        telegram_url: None,
+        pre_sale: "0".to_string(),
+        fee_plan: false,
+        token_tax_info: None,
+    }
+}
+
+fn test_private_key() -> String {
+    format!("0x{}", "11".repeat(32))
+}
+
+fn token_create_response() -> serde_json::Value {
+    json!({
+        "code": "0",
+        "data": {
+            "createArg": "AQI=",
+            "signature": "AwQ="
+        }
+    })
+}
+
+fn rpc_u256_response(value: u64) -> serde_json::Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": format!("0x{value:064x}")
+    })
+}
+
+fn assert_prepared_payload(prepared: CreateTokenApiOutput, creation_fee_wei: &str) -> Result<()> {
+    let expected_calldata = encode_create_token_calldata("0x0102", "0x0304")?;
+
+    assert_eq!(prepared.create_arg, "0x0102");
+    assert_eq!(prepared.signature, "0x0304");
+    assert_eq!(prepared.creation_fee_wei, creation_fee_wei);
+    assert_eq!(
+        prepared.calldata,
+        format!("0x{}", hex::encode(expected_calldata))
+    );
     Ok(())
 }

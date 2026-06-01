@@ -172,17 +172,21 @@ Raw envelope helpers are available as `token_detail_raw`, `token_search_raw`, an
 Token creation is split into preparation and submission so applications can inspect cost, show confirmations, and dry-run before broadcasting.
 
 ```rust,no_run
-use four_meme_sdk::{CreateTokenImage, CreateTokenRequest, FourMemeSdk, SdkConfig, TokenLabel};
+use four_meme_sdk::{
+    signer_from_private_key, CreateTokenImage, CreateTokenRequest, FourMemeSdk, SdkConfig,
+    TokenLabel,
+};
 
 #[tokio::main]
 async fn main() -> four_meme_sdk::Result<()> {
     let signer_key = std::env::var("FOUR_MEME_SIGNER_KEY")
         .expect("load signer key from your secret manager");
+    let signer = signer_from_private_key(&signer_key)?;
     let sdk = FourMemeSdk::new(SdkConfig::default())?;
 
     let prepared = sdk
-        .prepare_create_token(
-            signer_key.as_str(),
+        .prepare_create_token_with_signer(
+            &signer,
             CreateTokenRequest {
                 name: "Example Token".to_string(),
                 short_name: "EXAMPLE".to_string(),
@@ -207,7 +211,7 @@ async fn main() -> four_meme_sdk::Result<()> {
 }
 ```
 
-`prepare_create_token` validates required fields, signs the Four.meme login message, uploads file images when `CreateTokenImage::File` is used, prepares the API payload, normalizes `create_arg` and `signature`, estimates the required creation fee, and exposes `createToken(bytes,bytes)` calldata. `submit_prepared_create_token` broadcasts the prepared arguments to TokenManager2 and returns a `ConfirmedReceipt` only after receipt status succeeds.
+`prepare_create_token_with_signer` validates required fields, signs the Four.meme login message with the caller-owned signer, uploads file images when `CreateTokenImage::File` is used, prepares the API payload, normalizes `create_arg` and `signature`, estimates the required creation fee, and exposes `createToken(bytes,bytes)` calldata. `prepare_create_token` remains available as a simple-script convenience wrapper that accepts a private-key string. `submit_prepared_create_token` broadcasts the prepared arguments to TokenManager2 and returns a `ConfirmedReceipt` only after receipt status succeeds.
 
 Use `parse_created_token_from_receipt` on the raw `TransactionReceipt` returned by your provider, or `parse_created_token_from_log` when indexing individual logs, to extract the `TokenCreate` event fields (`creator`, `token`, `request_id`, `name`, `symbol`, `total_supply`, `launch_time`, `launch_fee`) plus receipt metadata such as `transaction_hash` and `block_number` when available.
 
@@ -310,9 +314,9 @@ Use `eip8004_balance(owner)` for reads and `register_agent(signer_key, name, ima
 | `execute-buy` | `plan_buy` / `execute_buy` / `execute_buy_with_plan` | Covered | Includes version check, quote lookup, optional ERC-20 approval, and receipt status validation. |
 | `execute-sell` | `plan_sell` / `execute_sell` / `execute_sell_with_plan` | Covered | Includes token approval, GWEI-aligned amount validation, sell call selection, and receipt status validation. |
 | `send-token` | `FourMemeSdk::send_asset(secret, to, amount, Asset)` | Covered | Supports native BNB and ERC-20 transfers. |
-| `create-token-api` | `FourMemeSdk::prepare_create_token(secret, CreateTokenRequest)` | Covered | Login, optional image upload, create payload request, signature normalization, and fee estimation. |
+| `create-token-api` | `FourMemeSdk::prepare_create_token_with_signer(signer, CreateTokenRequest)` | Covered | Login, optional image upload, create payload request, signature normalization, and fee estimation; `prepare_create_token(secret, request)` remains a convenience wrapper. |
 | `create-token-chain` | `FourMemeSdk::submit_create_token(secret, create_arg, signature, value)` | Covered | Submits reviewed `createToken` calldata; use `parse_created_token_from_receipt` to persist the emitted token address. |
-| `create-token-instant` | `prepare_create_token` + `submit_prepared_create_token` | Covered | Keeps API preparation and on-chain submission explicit for fee review. |
+| `create-token-instant` | `prepare_create_token_with_signer` + `submit_prepared_create_token` | Covered | Keeps API preparation and on-chain submission explicit for fee review. |
 | `get-token-info` | `FourMemeSdk::get_token_info(token)` | Covered | Typed TokenManagerHelper3 state. |
 | `get-tax-token-info` | `FourMemeSdk::get_tax_token_info(token)` | Covered | Typed tax rates, thresholds, quote token, and founder address. |
 | `get-recent-events` | `FourMemeSdk::recent_events(block_count)` | Covered | Fetches decoded TokenManager2 logs. |
