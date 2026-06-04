@@ -62,7 +62,7 @@ fn token_tax_validation_enforces_supported_fee_rate_and_sum() {
         liquidity_rate: 25,
         recipient_rate: 25,
         recipient_address: Some("0x0000000000000000000000000000000000000001".to_string()),
-        min_sharing: 0,
+        min_sharing: 100000,
     };
     assert!(valid.validate().is_ok());
 

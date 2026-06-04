@@ -2,8 +2,8 @@ mod support;
 
 use alloy::primitives::Address;
 use four_meme_sdk::{
-    CreateTokenApiOutput, CreateTokenImage, CreateTokenRequest, Result, SdkError, TokenLabel,
-    api::encode_create_token_calldata, signer_from_private_key,
+    CreateRaisedToken, CreateTokenApiOutput, CreateTokenImage, CreateTokenRequest, Result,
+    SdkError, TokenTaxInfo, api::encode_create_token_calldata, signer_from_private_key,
 };
 use serde_json::json;
 use support::fixtures::{
@@ -19,7 +19,7 @@ async fn public_config_reads_mocked_envelope_without_network() -> Result<()> {
     let config = api.sdk().public_config().await?;
 
     mock.assert();
-    assert_eq!(config.len(), 1);
+    assert_eq!(config.len(), 3);
     assert_eq!(config.raised_tokens()[0].symbol, "BNB");
     assert_eq!(config.raised_tokens()[0].status.as_deref(), Some("PUBLISH"));
     Ok(())
@@ -139,8 +139,22 @@ async fn prepare_create_token_with_signer_uses_external_signer_and_uploads_file(
         json!({
             "name": "Example Token",
             "shortName": "EXAMPLE",
+            "desc": "Prepared by mocked API tests.",
             "imgUrl": "https://cdn.example/token.png",
-            "preSale": "0"
+            "raisedToken": {
+                "symbol": "BNB"
+            },
+            "symbol": "BNB",
+            "preSale": "0",
+            "reserveRate": 0,
+            "funGroup": false,
+            "label": "Meme",
+            "lpTradingFee": 0.0025,
+            "clickFun": false,
+            "dexType": "PANCAKE_SWAP",
+            "rushMode": false,
+            "onlyMPC": false,
+            "feePlan": false
         }),
         token_create_response(),
     );
@@ -201,7 +215,10 @@ async fn prepare_create_token_private_key_wrapper_keeps_existing_flow() -> Resul
             "name": "Example Token",
             "shortName": "EXAMPLE",
             "imgUrl": "https://example.com/token.png",
-            "preSale": "0"
+            "preSale": "0",
+            "label": "Meme",
+            "rushMode": false,
+            "feePlan": false
         }),
         token_create_response(),
     );
@@ -225,6 +242,207 @@ async fn prepare_create_token_private_key_wrapper_keeps_existing_flow() -> Resul
 }
 
 #[tokio::test]
+async fn prepare_create_token_can_select_usdt_raised_token() -> Result<()> {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key)?;
+    let access_token = "test-access-token";
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let config_mock = api.get_json("/public/config", public_config_envelope());
+    let create_mock = api.post_json_with_access_matching(
+        "/private/token/create",
+        access_token,
+        json!({
+            "raisedToken": {
+                "symbol": "USDT"
+            },
+            "symbol": "USDT",
+            "raisedAmount": 12000.0,
+            "preSale": "0",
+            "rushMode": false,
+            "feePlan": false
+        }),
+        token_create_response(),
+    );
+    let launch_fee_mock = api.post_rpc_call("0x009523a2", rpc_u256_response(789));
+
+    let mut request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    request.raised_token = CreateRaisedToken::Usdt;
+
+    let prepared = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token(private_key.as_str(), request)
+        .await?;
+
+    nonce_mock.assert();
+    login_mock.assert();
+    config_mock.assert();
+    create_mock.assert();
+    launch_fee_mock.assert();
+    assert_prepared_payload(prepared, "789")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_create_token_can_select_usd1_raised_token_and_enable_antisniper() -> Result<()> {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key)?;
+    let access_token = "test-access-token";
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let config_mock = api.get_json("/public/config", public_config_envelope());
+    let create_mock = api.post_json_with_access_matching(
+        "/private/token/create",
+        access_token,
+        json!({
+            "raisedToken": {
+                "symbol": "USD1"
+            },
+            "symbol": "USD1",
+            "raisedAmount": 12000.0,
+            "rushMode": true
+        }),
+        token_create_response(),
+    );
+    let launch_fee_mock = api.post_rpc_call("0x009523a2", rpc_u256_response(321));
+
+    let mut request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    request.raised_token = CreateRaisedToken::Usd1;
+    request.antisniper = Some(true);
+
+    let prepared = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token(private_key.as_str(), request)
+        .await?;
+
+    nonce_mock.assert();
+    login_mock.assert();
+    config_mock.assert();
+    create_mock.assert();
+    launch_fee_mock.assert();
+    assert_prepared_payload(prepared, "321")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_create_token_enables_tax_when_tax_info_is_present() -> Result<()> {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key)?;
+    let access_token = "test-access-token";
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let config_mock = api.get_json("/public/config", public_config_envelope());
+    let create_mock = api.post_json_with_access_matching(
+        "/private/token/create",
+        access_token,
+        json!({
+            "feePlan": true,
+            "tokenTaxInfo": {
+                "feeRate": 5,
+                "burnRate": 20,
+                "divideRate": 30,
+                "liquidityRate": 40,
+                "recipientRate": 10,
+                "recipientAddress": TEST_TOKEN_ADDRESS,
+                "minSharing": 100000
+            }
+        }),
+        token_create_response(),
+    );
+    let launch_fee_mock = api.post_rpc_call("0x009523a2", rpc_u256_response(654));
+
+    let mut request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    request.token_tax_info = Some(TokenTaxInfo {
+        fee_rate: 5,
+        burn_rate: 20,
+        divide_rate: 30,
+        liquidity_rate: 40,
+        recipient_rate: 10,
+        recipient_address: Some(TEST_TOKEN_ADDRESS.to_string()),
+        min_sharing: 100000,
+    });
+
+    let prepared = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token(private_key.as_str(), request)
+        .await?;
+
+    nonce_mock.assert();
+    login_mock.assert();
+    config_mock.assert();
+    create_mock.assert();
+    launch_fee_mock.assert();
+    assert_prepared_payload(prepared, "654")?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn prepare_create_token_validates_request_before_private_key() {
     let api = MockFourMemeApi::start();
     let mut request = create_token_request(CreateTokenImage::Url(
@@ -241,18 +459,92 @@ async fn prepare_create_token_validates_request_before_private_key() {
     assert!(matches!(error, SdkError::MissingField("name")));
 }
 
+#[tokio::test]
+async fn prepare_create_token_rejects_non_publish_selected_raised_token() {
+    let api = MockFourMemeApi::start();
+    let private_key = test_private_key();
+    let signer = signer_from_private_key(&private_key).expect("test key is valid");
+    let access_token = "test-access-token";
+    let mut request = create_token_request(CreateTokenImage::Url(
+        "https://example.com/token.png".to_string(),
+    ));
+    request.raised_token = CreateRaisedToken::Usdt;
+
+    let nonce_mock = api.post_json_matching(
+        "/private/user/nonce/generate",
+        json!({
+            "accountAddress": signer.address().to_string(),
+            "verifyType": "LOGIN",
+            "networkCode": "BSC"
+        }),
+        json!({ "code": "0", "data": "test-nonce" }),
+    );
+    let login_mock = api.post_json_matching(
+        "/private/user/login/dex",
+        json!({
+            "verifyInfo": {
+                "address": signer.address().to_string(),
+                "verifyType": "LOGIN",
+                "networkCode": "BSC"
+            }
+        }),
+        json!({ "code": "0", "data": access_token }),
+    );
+    let config_mock = api.get_json(
+        "/public/config",
+        json!({
+            "code": "0",
+            "data": [
+                {
+                    "symbol": "BNB",
+                    "symbolAddress": TEST_TOKEN_ADDRESS,
+                    "totalAmount": "1000000000",
+                    "totalBAmount": "18",
+                    "saleRate": "0.8",
+                    "status": "PUBLISH"
+                },
+                {
+                    "symbol": "USDT",
+                    "symbolAddress": "0x0000000000000000000000000000000000000002",
+                    "totalAmount": "1000000000",
+                    "totalBAmount": "12000",
+                    "saleRate": "0.8",
+                    "status": "INIT"
+                }
+            ]
+        }),
+    );
+
+    let error = api
+        .sdk_with_mock_rpc()
+        .prepare_create_token(private_key.as_str(), request)
+        .await
+        .expect_err("non-published raised token should be rejected");
+
+    nonce_mock.assert();
+    login_mock.assert();
+    config_mock.assert();
+    assert!(matches!(
+        error,
+        SdkError::Validation {
+            field: "raised_token",
+            ..
+        }
+    ));
+}
+
 fn create_token_request(image: CreateTokenImage) -> CreateTokenRequest {
     CreateTokenRequest {
-        name: "Example Token".to_string(),
-        short_name: "EXAMPLE".to_string(),
-        desc: "Prepared by mocked API tests.".to_string(),
-        label: TokenLabel::Meme,
         image,
-        web_url: None,
-        twitter_url: None,
-        telegram_url: None,
-        pre_sale: "0".to_string(),
-        fee_plan: false,
+        name: "Example Token".to_string(),
+        ticker_symbol: "EXAMPLE".to_string(),
+        description: "Prepared by mocked API tests.".to_string(),
+        raised_token: CreateRaisedToken::Bnb,
+        website: None,
+        twitter: None,
+        telegram: None,
+        label: None,
+        antisniper: None,
         token_tax_info: None,
     }
 }

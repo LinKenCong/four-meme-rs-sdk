@@ -8,6 +8,12 @@ use serde_json::Value;
 
 use crate::utils::{parse_address, validate_https_url, validate_https_url_host};
 
+pub const CREATE_TOKEN_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+pub const CREATE_RAISED_TOKEN_STATUS: &str = "PUBLISH";
+pub const CREATE_RAISED_TOKEN_BNB: &str = "BNB";
+pub const CREATE_RAISED_TOKEN_USDT: &str = "USDT";
+pub const CREATE_RAISED_TOKEN_USD1: &str = "USD1";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ApiCode {
@@ -453,28 +459,83 @@ impl TokenTaxInfo {
             (_, None) => Err(crate::SdkError::MissingField(
                 "token_tax_info.recipient_address",
             )),
+        }?;
+        validate_min_sharing(self.min_sharing)
+    }
+}
+
+fn validate_min_sharing(value: u64) -> crate::Result<()> {
+    let mut coefficient = value;
+    let mut exponent = 0_u32;
+    while coefficient > 0 && coefficient.is_multiple_of(10) {
+        coefficient /= 10;
+        exponent += 1;
+    }
+    if exponent >= 5 && (1..=9).contains(&coefficient) {
+        return Ok(());
+    }
+    Err(crate::SdkError::validation(
+        "token_tax_info.min_sharing",
+        format!("must be d * 10^n with n >= 5 and 1 <= d <= 9, got {value}"),
+    ))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateRaisedToken {
+    Bnb,
+    Usdt,
+    Usd1,
+}
+
+impl CreateRaisedToken {
+    pub fn bnb() -> Self {
+        Self::Bnb
+    }
+
+    pub fn usdt() -> Self {
+        Self::Usdt
+    }
+
+    pub fn usd1() -> Self {
+        Self::Usd1
+    }
+
+    pub fn as_api_symbol(self) -> &'static str {
+        match self {
+            Self::Bnb => CREATE_RAISED_TOKEN_BNB,
+            Self::Usdt => CREATE_RAISED_TOKEN_USDT,
+            Self::Usd1 => CREATE_RAISED_TOKEN_USD1,
         }
+    }
+}
+
+impl Serialize for CreateRaisedToken {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_api_symbol())
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTokenRequest {
-    pub name: String,
-    pub short_name: String,
-    pub desc: String,
-    pub label: TokenLabel,
     pub image: CreateTokenImage,
+    pub name: String,
+    pub ticker_symbol: String,
+    pub description: String,
+    pub raised_token: CreateRaisedToken,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub web_url: Option<String>,
+    pub website: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub twitter_url: Option<String>,
+    pub twitter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub telegram_url: Option<String>,
-    #[serde(default)]
-    pub pre_sale: String,
-    #[serde(default)]
-    pub fee_plan: bool,
+    pub telegram: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<TokenLabel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antisniper: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_tax_info: Option<TokenTaxInfo>,
 }
@@ -492,8 +553,8 @@ pub enum CreateTokenImage {
 impl CreateTokenRequest {
     pub fn validate(&self) -> crate::Result<()> {
         validate_required_text("name", &self.name)?;
-        validate_required_text("short_name", &self.short_name)?;
-        validate_required_text("desc", &self.desc)?;
+        validate_required_text("ticker_symbol", &self.ticker_symbol)?;
+        validate_required_text("description", &self.description)?;
         self.image.validate()?;
         validate_create_token_links(self)?;
         if let Some(tax) = &self.token_tax_info {
@@ -556,15 +617,15 @@ fn validate_required_text(field: &'static str, value: &str) -> crate::Result<()>
 }
 
 fn validate_create_token_links(request: &CreateTokenRequest) -> crate::Result<()> {
-    validate_optional_url("web_url", request.web_url.as_deref())?;
+    validate_optional_url("website", request.website.as_deref())?;
     validate_optional_social_url(
-        "twitter_url",
-        request.twitter_url.as_deref(),
+        "twitter",
+        request.twitter.as_deref(),
         &["twitter.com", "x.com"],
     )?;
     validate_optional_social_url(
-        "telegram_url",
-        request.telegram_url.as_deref(),
+        "telegram",
+        request.telegram.as_deref(),
         &["t.me", "telegram.me", "telegram.org"],
     )
 }
@@ -614,6 +675,12 @@ fn validate_image_file(
             "file bytes are empty".to_string(),
         ));
     }
+    if bytes.len() > CREATE_TOKEN_IMAGE_MAX_BYTES {
+        return Err(crate::SdkError::InvalidTokenImage(format!(
+            "file bytes exceed 5MB limit: {} bytes",
+            bytes.len()
+        )));
+    }
     let extension_type = match normalized_name.rsplit_once('.') {
         Some((_, "png")) => "image/png",
         Some((_, "jpg" | "jpeg")) => "image/jpeg",
@@ -633,6 +700,73 @@ fn validate_image_file(
         )));
     }
     Ok(())
+}
+
+pub(crate) fn validate_raised_token_for_create(token: &RaisedToken) -> crate::Result<()> {
+    validate_raised_token_status(token)?;
+    validate_raised_token_address(token)?;
+    required_raised_token_number_field(token, "total_amount", &token.total_amount)?;
+    required_raised_token_number_field(token, "total_b_amount", &token.total_b_amount)?;
+    required_raised_token_number_field(token, "sale_rate", &token.sale_rate)?;
+    Ok(())
+}
+
+pub(crate) fn required_raised_token_number_field(
+    token: &RaisedToken,
+    field: &'static str,
+    value: &Option<String>,
+) -> crate::Result<f64> {
+    let Some(value) = value else {
+        return Err(raised_token_error(token, field, "missing"));
+    };
+    let parsed = value.parse::<f64>().ok();
+    match parsed {
+        Some(number) if number.is_finite() && number > 0.0 => Ok(number),
+        _ => Err(raised_token_error(
+            token,
+            field,
+            "must be a positive number",
+        )),
+    }
+}
+
+pub(crate) fn raised_token_error(
+    token: &RaisedToken,
+    field: &'static str,
+    reason: &str,
+) -> crate::SdkError {
+    crate::SdkError::InvalidRaisedTokenField {
+        field,
+        reason: format!("{} for `{}`", reason, token.symbol),
+    }
+}
+
+fn validate_raised_token_status(token: &RaisedToken) -> crate::Result<()> {
+    match token.status.as_deref() {
+        Some(CREATE_RAISED_TOKEN_STATUS) => Ok(()),
+        Some(status) => Err(raised_token_error(
+            token,
+            "status",
+            &format!("must be `{CREATE_RAISED_TOKEN_STATUS}`, got `{status}`"),
+        )),
+        None => Err(raised_token_error(
+            token,
+            "status",
+            &format!("must be `{CREATE_RAISED_TOKEN_STATUS}`"),
+        )),
+    }
+}
+
+fn validate_raised_token_address(token: &RaisedToken) -> crate::Result<()> {
+    if token.symbol.trim().is_empty() {
+        return Err(raised_token_error(token, "symbol", "missing"));
+    }
+    let Some(address) = &token.symbol_address else {
+        return Err(raised_token_error(token, "symbol_address", "missing"));
+    };
+    parse_address(address)
+        .map(|_| ())
+        .map_err(|_| raised_token_error(token, "symbol_address", "must be a valid EVM address"))
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -764,22 +898,23 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ApiEnvelope, CreateTokenImage, CreateTokenRequest, PublicConfig, TokenDetail, TokenLabel,
-        TokenRankingResponse, TokenSearchResponse, TokenTaxInfo,
+        ApiEnvelope, CREATE_TOKEN_IMAGE_MAX_BYTES, CreateRaisedToken, CreateTokenImage,
+        CreateTokenRequest, PublicConfig, TokenDetail, TokenLabel, TokenRankingResponse,
+        TokenSearchResponse, TokenTaxInfo,
     };
 
     fn valid_create_token_request() -> CreateTokenRequest {
         CreateTokenRequest {
-            name: "Example Token".to_string(),
-            short_name: "EXM".to_string(),
-            desc: "Example token description".to_string(),
-            label: TokenLabel::Meme,
             image: CreateTokenImage::Url("https://example.com/token.png".to_string()),
-            web_url: Some("https://example.com".to_string()),
-            twitter_url: Some("https://x.com/example".to_string()),
-            telegram_url: Some("https://t.me/example".to_string()),
-            pre_sale: String::new(),
-            fee_plan: false,
+            name: "Example Token".to_string(),
+            ticker_symbol: "EXM".to_string(),
+            description: "Example token description".to_string(),
+            raised_token: CreateRaisedToken::bnb(),
+            website: Some("https://example.com".to_string()),
+            twitter: Some("https://x.com/example".to_string()),
+            telegram: Some("https://t.me/example".to_string()),
+            label: Some(TokenLabel::Meme),
+            antisniper: None,
             token_tax_info: None,
         }
     }
@@ -794,7 +929,7 @@ mod tests {
     #[test]
     fn validates_create_token_url_fields() {
         let mut request = valid_create_token_request();
-        request.twitter_url = Some("https://example.com/not-twitter".to_string());
+        request.twitter = Some("https://example.com/not-twitter".to_string());
 
         assert!(request.validate().is_err());
     }
@@ -809,6 +944,15 @@ mod tests {
     }
 
     #[test]
+    fn validates_image_size_limit() {
+        let mut request = valid_create_token_request();
+        request.image =
+            CreateTokenImage::file("token.png", vec![1; CREATE_TOKEN_IMAGE_MAX_BYTES + 1]);
+
+        assert!(request.validate().is_err());
+    }
+
+    #[test]
     fn validates_tax_recipient_address() {
         let tax = TokenTaxInfo {
             fee_rate: 5,
@@ -817,10 +961,28 @@ mod tests {
             liquidity_rate: 25,
             recipient_rate: 25,
             recipient_address: Some("not-an-address".to_string()),
-            min_sharing: 0,
+            min_sharing: 100000,
         };
 
         assert!(tax.validate().is_err());
+    }
+
+    #[test]
+    fn validates_tax_min_sharing_shape() {
+        let valid_tax = TokenTaxInfo {
+            fee_rate: 5,
+            burn_rate: 25,
+            divide_rate: 25,
+            liquidity_rate: 25,
+            recipient_rate: 25,
+            recipient_address: Some("0x0000000000000000000000000000000000000001".to_string()),
+            min_sharing: 500000,
+        };
+        let mut invalid_tax = valid_tax.clone();
+        invalid_tax.min_sharing = 100001;
+
+        assert!(valid_tax.validate().is_ok());
+        assert!(invalid_tax.validate().is_err());
     }
 
     #[test]

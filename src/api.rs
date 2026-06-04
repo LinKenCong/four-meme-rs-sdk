@@ -15,11 +15,12 @@ use crate::client::FourMemeSdk;
 use crate::contracts::TokenManager2;
 use crate::error::{RedactedContext, Result, SdkError};
 use crate::types::{
-    ApiEnvelope, CreateTokenApiOutput, CreateTokenImage, CreateTokenRequest, PublicConfig,
-    RaisedToken, RankingRequest, TokenDetail, TokenRankingResponse, TokenSearchRequest,
-    TokenSearchResponse,
+    ApiEnvelope, CREATE_RAISED_TOKEN_BNB, CREATE_RAISED_TOKEN_STATUS, CreateRaisedToken,
+    CreateTokenApiOutput, CreateTokenImage, CreateTokenRequest, PublicConfig, RaisedToken,
+    RankingRequest, TokenDetail, TokenLabel, TokenRankingResponse, TokenSearchRequest,
+    TokenSearchResponse, required_raised_token_number_field, validate_raised_token_for_create,
 };
-use crate::utils::{normalize_hex_or_base64, parse_address, parse_bnb_to_wei};
+use crate::utils::{normalize_hex_or_base64, parse_bnb_to_wei};
 use crate::wallet::signer_from_private_key;
 
 impl FourMemeSdk {
@@ -112,7 +113,9 @@ impl FourMemeSdk {
             }
             CreateTokenImage::Url(url) => url.clone(),
         };
-        let raised_token = self.preferred_raised_token().await?;
+        let raised_token = self
+            .resolve_create_raised_token(&request.raised_token)
+            .await?;
         let body = self.build_create_token_body(&request, img_url, raised_token)?;
         let response: CreateTokenApiData = self
             .post_api_data_with_access("/private/token/create", &access_token, &body)
@@ -194,25 +197,46 @@ impl FourMemeSdk {
         self.decode_envelope(response).await
     }
 
-    async fn preferred_raised_token(&self) -> Result<RaisedToken> {
+    async fn resolve_create_raised_token(
+        &self,
+        selection: &CreateRaisedToken,
+    ) -> Result<RaisedToken> {
+        self.published_raised_token_by_symbol(selection.as_api_symbol())
+            .await
+    }
+
+    async fn published_raised_token_by_symbol(&self, symbol: &str) -> Result<RaisedToken> {
         let config = self.public_config().await?;
         let tokens = config.raised_tokens;
         let published: Vec<_> = tokens
             .iter()
-            .filter(|token| token.status.as_deref() == Some("PUBLISH"))
+            .filter(|token| token.status.as_deref() == Some(CREATE_RAISED_TOKEN_STATUS))
             .cloned()
             .collect();
-        let candidates = if published.is_empty() {
-            tokens
-        } else {
-            published
-        };
-        candidates
+        let token = published
             .iter()
-            .find(|token| token.symbol == "BNB")
+            .find(|token| token.symbol.eq_ignore_ascii_case(symbol))
             .cloned()
-            .or_else(|| candidates.into_iter().next())
-            .ok_or(SdkError::MissingRaisedToken)
+            .ok_or_else(|| {
+                let available = published
+                    .iter()
+                    .map(|token| token.symbol.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                SdkError::validation(
+                    "raised_token",
+                    format!(
+                        "`{symbol}` is not published; available published raised tokens: {}",
+                        if available.is_empty() {
+                            "none"
+                        } else {
+                            &available
+                        }
+                    ),
+                )
+            })?;
+        validate_raised_token_for_create(&token)?;
+        Ok(token)
     }
 
     fn build_create_token_body(
@@ -224,8 +248,8 @@ impl FourMemeSdk {
         let metadata = RaisedTokenCreateMetadata::try_from(&raised_token)?;
         let mut body = json!({
             "name": request.name,
-            "shortName": request.short_name,
-            "desc": request.desc,
+            "shortName": request.ticker_symbol,
+            "desc": request.description,
             "totalSupply": metadata.total_supply,
             "raisedAmount": metadata.raised_amount,
             "saleRate": metadata.sale_rate,
@@ -234,23 +258,23 @@ impl FourMemeSdk {
             "raisedToken": raised_token,
             "launchTime": epoch_millis(),
             "funGroup": false,
-            "label": request.label.as_api_str(),
+            "label": request.label.unwrap_or(TokenLabel::Meme).as_api_str(),
             "lpTradingFee": 0.0025,
-            "preSale": request.pre_sale,
+            "preSale": "0",
             "clickFun": false,
             "symbol": metadata.symbol,
             "dexType": "PANCAKE_SWAP",
-            "rushMode": false,
+            "rushMode": request.antisniper.unwrap_or(false),
             "onlyMPC": false,
-            "feePlan": request.fee_plan
+            "feePlan": request.token_tax_info.is_some()
         });
-        if let Some(url) = &request.web_url {
+        if let Some(url) = &request.website {
             body["webUrl"] = json!(url);
         }
-        if let Some(url) = &request.twitter_url {
+        if let Some(url) = &request.twitter {
             body["twitterUrl"] = json!(url);
         }
-        if let Some(url) = &request.telegram_url {
+        if let Some(url) = &request.telegram {
             body["telegramUrl"] = json!(url);
         }
         if let Some(tax) = &request.token_tax_info {
@@ -268,7 +292,10 @@ impl FourMemeSdk {
             .await
             .map_err(|error| SdkError::Contract(error.to_string()))?;
         let presale_wei = create_presale_wei(body)?;
-        if presale_wei == U256::ZERO || body["symbol"].as_str() != Some("BNB") {
+        let is_native_raised_token = body["symbol"]
+            .as_str()
+            .is_some_and(|symbol| symbol.eq_ignore_ascii_case(CREATE_RAISED_TOKEN_BNB));
+        if presale_wei == U256::ZERO || !is_native_raised_token {
             return Ok(launch_fee);
         }
         let fee_rate = manager
@@ -385,12 +412,20 @@ impl TryFrom<&RaisedToken> for RaisedTokenCreateMetadata {
     type Error = SdkError;
 
     fn try_from(token: &RaisedToken) -> Result<Self> {
-        validate_raised_token_address(token)?;
+        validate_raised_token_for_create(token)?;
         Ok(Self {
             symbol: token.symbol.clone(),
-            total_supply: required_number_field(token, "total_amount", &token.total_amount)?,
-            raised_amount: required_number_field(token, "total_b_amount", &token.total_b_amount)?,
-            sale_rate: required_number_field(token, "sale_rate", &token.sale_rate)?,
+            total_supply: required_raised_token_number_field(
+                token,
+                "total_amount",
+                &token.total_amount,
+            )?,
+            raised_amount: required_raised_token_number_field(
+                token,
+                "total_b_amount",
+                &token.total_b_amount,
+            )?,
+            sale_rate: required_raised_token_number_field(token, "sale_rate", &token.sale_rate)?,
         })
     }
 }
@@ -421,47 +456,10 @@ fn calculate_creation_fee_wei(launch_fee: U256, presale_wei: U256, fee_rate: U25
         .ok_or_else(|| SdkError::InvalidAmount("creation fee overflow".to_string()))
 }
 
-fn required_number_field(
-    token: &RaisedToken,
-    field: &'static str,
-    value: &Option<String>,
-) -> Result<f64> {
-    let Some(value) = value else {
-        return Err(raised_token_error(token, field, "missing"));
-    };
-    let parsed = value.parse::<f64>().ok();
-    match parsed {
-        Some(number) if number.is_finite() && number > 0.0 => Ok(number),
-        _ => Err(raised_token_error(
-            token,
-            field,
-            "must be a positive number",
-        )),
-    }
-}
-
-fn validate_raised_token_address(token: &RaisedToken) -> Result<()> {
-    if token.symbol.trim().is_empty() {
-        return Err(raised_token_error(token, "symbol", "missing"));
-    }
-    let Some(address) = &token.symbol_address else {
-        return Err(raised_token_error(token, "symbol_address", "missing"));
-    };
-    parse_address(address)
-        .map(|_| ())
-        .map_err(|_| raised_token_error(token, "symbol_address", "must be a valid EVM address"))
-}
-
-fn raised_token_error(token: &RaisedToken, field: &'static str, reason: &str) -> SdkError {
-    SdkError::InvalidRaisedTokenField {
-        field,
-        reason: format!("{} for `{}`", reason, token.symbol),
-    }
-}
-
-fn epoch_millis() -> u128 {
-    std::time::SystemTime::now()
+fn epoch_millis() -> u64 {
+    let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    u64::try_from(millis).unwrap_or(u64::MAX)
 }

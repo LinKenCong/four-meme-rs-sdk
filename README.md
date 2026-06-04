@@ -173,8 +173,8 @@ Token creation is split into preparation and submission so applications can insp
 
 ```rust,no_run
 use four_meme_sdk::{
-    signer_from_private_key, CreateTokenImage, CreateTokenRequest, FourMemeSdk, SdkConfig,
-    TokenLabel,
+    signer_from_private_key, CreateRaisedToken, CreateTokenImage, CreateTokenRequest,
+    FourMemeSdk, SdkConfig, TokenLabel,
 };
 
 #[tokio::main]
@@ -188,16 +188,16 @@ async fn main() -> four_meme_sdk::Result<()> {
         .prepare_create_token_with_signer(
             &signer,
             CreateTokenRequest {
-                name: "Example Token".to_string(),
-                short_name: "EXAMPLE".to_string(),
-                desc: "Prepared by an SDK integration test wallet.".to_string(),
-                label: TokenLabel::Meme,
                 image: CreateTokenImage::Url("https://example.invalid/token.png".to_string()),
-                web_url: None,
-                twitter_url: None,
-                telegram_url: None,
-                pre_sale: "0".to_string(),
-                fee_plan: false,
+                name: "Example Token".to_string(),
+                ticker_symbol: "EXAMPLE".to_string(),
+                description: "Prepared by an SDK integration test wallet.".to_string(),
+                raised_token: CreateRaisedToken::Bnb,
+                website: None,
+                twitter: None,
+                telegram: None,
+                label: Some(TokenLabel::Meme),
+                antisniper: None,
                 token_tax_info: None,
             },
         )
@@ -211,7 +211,7 @@ async fn main() -> four_meme_sdk::Result<()> {
 }
 ```
 
-`prepare_create_token_with_signer` validates required fields, signs the Four.meme login message with the caller-owned signer, uploads file images when `CreateTokenImage::File` is used, prepares the API payload, normalizes `create_arg` and `signature`, estimates the required creation fee, and exposes `createToken(bytes,bytes)` calldata. `prepare_create_token` remains available as a simple-script convenience wrapper that accepts a private-key string. `submit_prepared_create_token` broadcasts the prepared arguments to TokenManager2 and returns a `ConfirmedReceipt` only after receipt status succeeds.
+`CreateTokenRequest` mirrors the official frontend form: image, token name, ticker symbol, description, and raised token (`Bnb`, `Usdt`, or `Usd1`) are required; website, Twitter, Telegram, tag, antisniper, and tax settings are optional. `prepare_create_token_with_signer` validates required fields, signs the Four.meme login message with the caller-owned signer, uploads file images when `CreateTokenImage::File` is used, resolves the requested raised token from published `/public/config` entries, prepares the API payload, normalizes `create_arg` and `signature`, estimates the required creation fee, and exposes `createToken(bytes,bytes)` calldata. Raised-token internals such as `raisedAmount`, `totalSupply`, `saleRate`, and `symbol` are derived from `/public/config`, not hard-coded in the SDK. `prepare_create_token` remains available as a simple-script convenience wrapper that accepts a private-key string. `submit_prepared_create_token` broadcasts the prepared arguments to TokenManager2 and returns a `ConfirmedReceipt` only after receipt status succeeds.
 
 Use `parse_created_token_from_receipt` on the raw `TransactionReceipt` returned by your provider, or `parse_created_token_from_log` when indexing individual logs, to extract the `TokenCreate` event fields (`creator`, `token`, `request_id`, `name`, `symbol`, `total_supply`, `launch_time`, `launch_fee`) plus receipt metadata such as `transaction_hash` and `block_number` when available.
 

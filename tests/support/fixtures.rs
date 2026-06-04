@@ -9,14 +9,32 @@ pub fn public_config_envelope() -> Value {
     json!({
         "code": "0",
         "msg": "success",
-        "data": [{
-            "symbol": "BNB",
-            "symbolAddress": TEST_TOKEN_ADDRESS,
-            "totalAmount": "1000000000",
-            "totalBAmount": "24",
-            "saleRate": "0.8",
-            "status": "PUBLISH"
-        }]
+        "data": [
+            {
+                "symbol": "BNB",
+                "symbolAddress": TEST_TOKEN_ADDRESS,
+                "totalAmount": "1000000000",
+                "totalBAmount": "18",
+                "saleRate": "0.8",
+                "status": "PUBLISH"
+            },
+            {
+                "symbol": "USDT",
+                "symbolAddress": "0x0000000000000000000000000000000000000002",
+                "totalAmount": "1000000000",
+                "totalBAmount": "12000",
+                "saleRate": "0.8",
+                "status": "PUBLISH"
+            },
+            {
+                "symbol": "USD1",
+                "symbolAddress": "0x0000000000000000000000000000000000000003",
+                "totalAmount": "1000000000",
+                "totalBAmount": "12000",
+                "saleRate": "0.8",
+                "status": "PUBLISH"
+            }
+        ]
     })
 }
 
